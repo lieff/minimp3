@@ -490,6 +490,11 @@ int mp3dec_load_cb(mp3dec_t *dec, mp3dec_io_t *io, uint8_t *buf, size_t buf_size
                 filled -= consumed;
                 consumed = 0;
                 readed = io->read(buf + filled, buf_size - filled, io->read_data);
+                if (readed > (buf_size - filled))
+                {
+                    ret = MP3D_E_IOERROR;
+                    break;
+                }
                 if (readed != (buf_size - filled))
                     eof = 1;
                 filled += readed;
@@ -830,7 +835,8 @@ seek_zero:
         }
         for (i = 0; i < dec->index.num_frames; i++)
             dec->index.frames[i].offset += dec->start_offset;
-        dec->samples = dec->detected_samples;
+        if (dec->detected_samples)
+            dec->samples = dec->detected_samples;
     }
     if (!dec->index.frames)
         goto seek_zero; /* no frames in file - seek to zero */
