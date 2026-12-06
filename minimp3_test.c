@@ -755,9 +755,26 @@ static int self_test(const char *input_file_name)
     ret = mp3dec_ex_open_cb(&dec, &io, MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN);
     ASSERT(0 == ret);
     ASSERT(0 == dec.samples); /* num samples do not detected because of MP3D_DO_NOT_SCAN */
+    ret = mp3dec_ex_seek(&dec, 2304);
+    ASSERT(0 == ret);
+    ASSERT(725760 == dec.samples); /* lazy seek scan preserves counted samples */
     readed = mp3dec_ex_read(&dec, &sample, 1);
     ASSERT(1 == readed);
     mp3dec_ex_close(&dec);
+
+    {
+        /* Regression: mp3dec_load_cb must report MP3D_E_IOERROR if io->read fails during decode loop. */
+        uint8_t *io_buf = (uint8_t *)malloc(MINIMP3_IO_SIZE);
+        ASSERT(NULL != io_buf);
+        io_num = 0;
+        fail_io_num = 3;
+        ret = mp3dec_load_cb(&mp3d, &io, io_buf, MINIMP3_IO_SIZE, &finfo, 0, 0);
+        fail_io_num = -1;
+        ASSERT(MP3D_E_IOERROR == ret);
+        if (finfo.buffer)
+            free(finfo.buffer);
+        free(io_buf);
+    }
 
     fclose((FILE*)io.read_data);
     printf("passed\n");
