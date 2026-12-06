@@ -244,6 +244,7 @@ int mp3dec_ex_open_cb(mp3dec_ex_t *dec, mp3dec_io_t *io, int seek_method);
 void mp3dec_ex_close(mp3dec_ex_t *dec);
 int mp3dec_ex_seek(mp3dec_ex_t *dec, uint64_t position);
 size_t mp3dec_ex_read(mp3dec_ex_t *dec, mp3d_sample_t *buf, size_t samples);
+size_t mp3dec_ex_read_frame(mp3dec_ex_t *dec, mp3d_sample_t **buf, mp3dec_frame_info_t *frame_info, size_t max_samples);
 #ifndef MINIMP3_NO_STDIO
 /* stdio versions of file load, iterate and stream */
 int mp3dec_load(mp3dec_t *dec, const char *file_name, mp3dec_file_info_t *info, MP3D_PROGRESS_CB progress_cb, void *user_data);
@@ -255,6 +256,32 @@ int mp3dec_iterate_w(const wchar_t *file_name, MP3D_ITERATE_CB callback, void *u
 int mp3dec_ex_open_w(mp3dec_ex_t *dec, const wchar_t *file_name, int seek_method);
 #endif
 #endif
+```
+
+``mp3dec_ex_read_frame()`` returns up to ``max_samples`` interleaved samples
+(channels included) and points ``*buf`` into the decoder's internal buffer;
+consume or copy them before the next read, seek, or close. A zero return means
+end of stream or an error (check ``dec.last_error``), or that ``max_samples``
+was zero. Do not use ``*buf`` or ``frame_info`` as new output on a zero return.
+
+Initialize ``frame_info`` to zero before the first call and reuse it for
+subsequent calls on the decoder. A call that returns the remainder of a partly
+consumed frame does not update it. Seeking does not require resetting it; the
+next decoded frame updates it. For example:
+
+```c
+    mp3dec_frame_info_t frame_info = { 0 };
+    mp3d_sample_t *frame;
+    size_t samples;
+    while ((samples = mp3dec_ex_read_frame(&dec, &frame, &frame_info,
+                                            MINIMP3_MAX_SAMPLES_PER_FRAME)) != 0)
+    {
+        /* consume samples from frame before the next read */
+    }
+    if (dec.last_error)
+    {
+        /* error */
+    }
 ```
 
 Use MINIMP3_NO_STDIO define to exclude STDIO functions.
