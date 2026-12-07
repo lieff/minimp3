@@ -262,7 +262,9 @@ int mp3dec_ex_open_w(mp3dec_ex_t *dec, const wchar_t *file_name, int seek_method
 (channels included) and points ``*buf`` into the decoder's internal buffer;
 consume or copy them before the next read, seek, or close. A zero return means
 end of stream or an error (check ``dec.last_error``), or that ``max_samples``
-was zero. Do not use ``*buf`` or ``frame_info`` as new output on a zero return.
+was zero. On a zero return treat ``*buf`` and ``frame_info`` as unspecified:
+they may be left untouched or written (for example, ``max_samples`` of 0 can
+still decode the next frame and point ``*buf`` at it), so do not rely on them.
 
 Initialize ``frame_info`` to zero before the first call and reuse it for
 subsequent calls on the decoder. A call that returns the remainder of a partly
