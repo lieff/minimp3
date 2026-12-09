@@ -506,6 +506,7 @@ typedef struct
 {
     int count;
     uint64_t first_offset;
+    uint64_t last_offset;
 } iterate_track_t;
 
 static int track_iterate_cb(void *user_data, const uint8_t *frame, int frame_size, int free_format_bytes, size_t buf_size, uint64_t offset, mp3dec_frame_info_t *info)
@@ -518,6 +519,7 @@ static int track_iterate_cb(void *user_data, const uint8_t *frame, int frame_siz
     (void)info;
     if (0 == tr->count)
         tr->first_offset = offset;
+    tr->last_offset = offset;
     tr->count++;
     return 0;
 }
@@ -854,6 +856,44 @@ static int self_test(const char *input_file_name)
         ASSERT(0 == ret);
         ASSERT(2 == tr.count);
         ASSERT((uint64_t)junk == tr.first_offset);
+        free(io_buf);
+        free(stream);
+    }
+
+    {
+        /* Regression: a junk gap larger than the io buffer in the middle of the stream must not
+           stop iteration: the frames after the gap are still reported, and their offsets account
+           for the junk skipped in the previous buffer. The frame right before the gap is dropped
+           by mp3d_match_frame() on purpose (it needs consecutive matching headers). */
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x92, 0x00 };
+        int fsz = hdr_frame_bytes(fh, 0) + hdr_padding(fh);
+        size_t gap = MINIMP3_BUF_SIZE + 512;
+        size_t total = (size_t)fsz + gap + (size_t)(2 * fsz);
+        uint8_t *stream = (uint8_t *)malloc(total);
+        uint8_t *io_buf = (uint8_t *)malloc(MINIMP3_BUF_SIZE);
+        mem_io_t mio;
+        mp3dec_io_t mem_io;
+        iterate_track_t tr;
+        ASSERT(NULL != stream && NULL != io_buf);
+        memset(stream, 0xa5, total);
+        memcpy(stream, fh, 4);
+        memcpy(stream + fsz + gap, fh, 4);
+        memcpy(stream + fsz + gap + fsz, fh, 4);
+        mio.data = stream;
+        mio.size = total;
+        mio.pos = 0;
+        mem_io.read = mem_read_cb;
+        mem_io.read_data = &mio;
+        mem_io.seek = mem_seek_cb;
+        mem_io.seek_data = &mio;
+        tr.count = 0;
+        tr.first_offset = 0;
+        tr.last_offset = 0;
+        ret = mp3dec_iterate_cb(&mem_io, io_buf, MINIMP3_BUF_SIZE, track_iterate_cb, &tr);
+        ASSERT(0 == ret);
+        ASSERT(2 == tr.count);                                   /* the two frames after the gap */
+        ASSERT((uint64_t)(fsz + gap) == tr.first_offset);        /* offset counts the skipped junk */
+        ASSERT(tr.first_offset + (uint64_t)fsz == tr.last_offset); /* offsets stay contiguous */
         free(io_buf);
         free(stream);
     }
