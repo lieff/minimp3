@@ -472,6 +472,56 @@ static int count_frames(const uint8_t *buf, int size)
     return n;
 }
 
+typedef struct
+{
+    const uint8_t *data;
+    size_t size;
+    size_t pos;
+} mem_io_t;
+
+static size_t mem_read_cb(void *buf, size_t size, void *user_data)
+{
+    mem_io_t *m = (mem_io_t *)user_data;
+    size_t avail = m->size - m->pos;
+    if (size > avail)
+        size = avail;
+    if (size)
+    {
+        memcpy(buf, m->data + m->pos, size);
+        m->pos += size;
+    }
+    return size;
+}
+
+static int mem_seek_cb(uint64_t position, void *user_data)
+{
+    mem_io_t *m = (mem_io_t *)user_data;
+    if (position > m->size)
+        return -1;
+    m->pos = (size_t)position;
+    return 0;
+}
+
+typedef struct
+{
+    int count;
+    uint64_t first_offset;
+} iterate_track_t;
+
+static int track_iterate_cb(void *user_data, const uint8_t *frame, int frame_size, int free_format_bytes, size_t buf_size, uint64_t offset, mp3dec_frame_info_t *info)
+{
+    iterate_track_t *tr = (iterate_track_t *)user_data;
+    (void)frame;
+    (void)frame_size;
+    (void)free_format_bytes;
+    (void)buf_size;
+    (void)info;
+    if (0 == tr->count)
+        tr->first_offset = offset;
+    tr->count++;
+    return 0;
+}
+
 static int self_test(const char *input_file_name)
 {
     int ret, size = 0;
@@ -774,6 +824,38 @@ static int self_test(const char *input_file_name)
         if (finfo.buffer)
             free(finfo.buffer);
         free(io_buf);
+    }
+
+    {
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x92, 0x00 };
+        int fsz = hdr_frame_bytes(fh, 0) + hdr_padding(fh);
+        size_t junk = MINIMP3_BUF_SIZE + 512;
+        size_t total = junk + (size_t)(2 * fsz);
+        uint8_t *stream = (uint8_t *)malloc(total);
+        uint8_t *io_buf = (uint8_t *)malloc(MINIMP3_BUF_SIZE);
+        mem_io_t mio;
+        mp3dec_io_t mem_io;
+        iterate_track_t tr;
+        ASSERT(NULL != stream && NULL != io_buf);
+        memset(stream, 0, junk);
+        memset(stream + junk, 0xa5, (size_t)(2 * fsz));
+        memcpy(stream + junk, fh, 4);
+        memcpy(stream + junk + fsz, fh, 4);
+        mio.data = stream;
+        mio.size = total;
+        mio.pos = 0;
+        mem_io.read = mem_read_cb;
+        mem_io.read_data = &mio;
+        mem_io.seek = mem_seek_cb;
+        mem_io.seek_data = &mio;
+        tr.count = 0;
+        tr.first_offset = 0;
+        ret = mp3dec_iterate_cb(&mem_io, io_buf, MINIMP3_BUF_SIZE, track_iterate_cb, &tr);
+        ASSERT(0 == ret);
+        ASSERT(2 == tr.count);
+        ASSERT((uint64_t)junk == tr.first_offset);
+        free(io_buf);
+        free(stream);
     }
 
     fclose((FILE*)io.read_data);

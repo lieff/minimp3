@@ -631,16 +631,35 @@ int mp3dec_iterate_cb(mp3dec_io_t *io, uint8_t *buf, size_t buf_size, MP3D_ITERA
             return MP3D_E_IOERROR;
         filled += readed;
     }
+    if (filled < buf_size)
+        eof = 1;
     if (filled < MINIMP3_BUF_SIZE)
         mp3dec_skip_id3v1(buf, &filled);
     do
     {
         int free_format_bytes = 0, frame_size = 0, ret;
-        int i = mp3d_find_frame(buf + consumed, (int)(filled - consumed), &free_format_bytes, &frame_size);
+        int i;
         const uint8_t *hdr;
+        if (!eof && filled - consumed < MINIMP3_BUF_SIZE)
+        {   /* keep minimum 10 consecutive mp3 frames (~16KB) worst case */
+            size_t nread;
+            memmove(buf, buf + consumed, filled - consumed);
+            filled -= consumed;
+            consumed = 0;
+            nread = io->read(buf + filled, buf_size - filled, io->read_data);
+            if (nread > (buf_size - filled))
+                return MP3D_E_IOERROR;
+            if (nread != (buf_size - filled))
+                eof = 1;
+            filled += nread;
+            if (eof)
+                mp3dec_skip_id3v1(buf, &filled);
+        }
+        i = mp3d_find_frame(buf + consumed, (int)(filled - consumed), &free_format_bytes, &frame_size);
         if (i && !frame_size)
         {
             consumed += i;
+            readed += i;
             continue;
         }
         if (!frame_size)
@@ -660,21 +679,6 @@ int mp3dec_iterate_cb(mp3dec_io_t *io, uint8_t *buf, size_t buf_size, MP3D_ITERA
         }
         readed += frame_size;
         consumed += i + frame_size;
-        if (!eof && filled - consumed < MINIMP3_BUF_SIZE)
-        {   /* keep minimum 10 consecutive mp3 frames (~16KB) worst case */
-            size_t readed;
-            memmove(buf, buf + consumed, filled - consumed);
-            filled -= consumed;
-            consumed = 0;
-            readed = io->read(buf + filled, buf_size - filled, io->read_data);
-            if (readed > (buf_size - filled))
-                return MP3D_E_IOERROR;
-            if (readed != (buf_size - filled))
-                eof = 1;
-            filled += readed;
-            if (eof)
-                mp3dec_skip_id3v1(buf, &filled);
-        }
     } while (1);
     return 0;
 }
