@@ -755,7 +755,12 @@ int mp3dec_ex_open_buf(mp3dec_ex_t *dec, const uint8_t *buf, size_t buf_size, in
     mp3dec_init(&dec->mp3d);
     ret = mp3dec_iterate_buf(dec->file.buffer, dec->file.size, mp3dec_load_index, dec);
     if (ret && MP3D_E_USER != ret)
+    {
+        if (dec->index.frames)
+            MINIMP3_FREE(dec->index.frames);
+        memset(&dec->index, 0, sizeof(dec->index));
         return ret;
+    }
     mp3dec_init(&dec->mp3d);
     dec->buffer_samples = 0;
     dec->indexes_built = !(dec->vbr_tag_found || (flags & MP3D_DO_NOT_SCAN));
@@ -1090,12 +1095,21 @@ int mp3dec_ex_open_cb(mp3dec_ex_t *dec, mp3dec_io_t *io, int flags)
     dec->io = io;
     mp3dec_init(&dec->mp3d);
     if (io->seek(0, io->seek_data))
+    {
+        mp3dec_ex_close(dec);
         return MP3D_E_IOERROR;
+    }
     ret = mp3dec_iterate_cb(io, (uint8_t *)dec->file.buffer, dec->file.size, mp3dec_load_index, dec);
     if (ret && MP3D_E_USER != ret)
+    {
+        mp3dec_ex_close(dec);
         return ret;
+    }
     if (dec->io->seek(dec->start_offset, dec->io->seek_data))
+    {
+        mp3dec_ex_close(dec);
         return MP3D_E_IOERROR;
+    }
     mp3dec_init(&dec->mp3d);
     dec->buffer_samples = 0;
     dec->indexes_built = !(dec->vbr_tag_found || (flags & MP3D_DO_NOT_SCAN));

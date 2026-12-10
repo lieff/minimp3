@@ -898,6 +898,20 @@ static int self_test(const char *input_file_name)
         free(stream);
     }
 
+    {
+        int fail_at;
+        for (fail_at = 0; fail_at < 5; fail_at++)
+        {
+            io_num = 0;
+            fail_io_num = fail_at;
+            ret = mp3dec_ex_open_cb(&dec, &io, MP3D_SEEK_TO_SAMPLE);
+            fail_io_num = -1;
+            ASSERT(MP3D_E_IOERROR == ret);
+            ASSERT(NULL == dec.file.buffer);
+            ASSERT(NULL == dec.index.frames);
+        }
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
