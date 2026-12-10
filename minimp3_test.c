@@ -912,6 +912,36 @@ static int self_test(const char *input_file_name)
         }
     }
 
+#ifdef MINIMP3_TEST
+    {
+        /* Regression: mp3dec_ex_open_buf() must release the frame index when it fails. Direct
+           callers do not go through mp3dec_ex_open_mapinfo(), which closes on error. Fail the
+           MINIMP3_REALLOC that grows the index past its initial 4096 frames. */
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x50, 0x00 }; /* MPEG-1 L3, 64 kbps, 44.1 kHz */
+        int fsz = hdr_frame_bytes(fh, 0) + hdr_padding(fh);
+        size_t nframes = 4096 + 16, total, i;
+        uint8_t *stream;
+        int saved_malloc_num = malloc_num;
+        ASSERT(208 == fsz);
+        total = nframes * (size_t)fsz;
+        stream = (uint8_t *)malloc(total);
+        ASSERT(NULL != stream);
+        memset(stream, 0xa5, total);
+        for (i = 0; i < nframes; i++)
+            memcpy(stream + i * (size_t)fsz, fh, 4);
+        malloc_num = 0; /* allocator call 0 = initial index, 1 = growth */
+        fail_malloc_num = 1;
+        ret = mp3dec_ex_open_buf(&dec, stream, total, MP3D_SEEK_TO_SAMPLE);
+        fail_malloc_num = -1;
+        malloc_num = saved_malloc_num;
+        ASSERT(MP3D_E_MEMORY == ret);
+        ASSERT(NULL == dec.index.frames);  /* released, not leaked */
+        ASSERT(0 == dec.index.num_frames); /* index state left consistent */
+        mp3dec_ex_close(&dec);             /* still a harmless no-op: no double free */
+        free(stream);
+    }
+#endif
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;

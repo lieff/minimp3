@@ -313,6 +313,8 @@ MP3D_PROGRESS_CB is optional and can be NULL, example of file decoding:
         MINIMP3_FREE(info.buffer);
 ```
 
+On failure ``mp3dec_ex_open_buf()``, ``mp3dec_ex_open_cb()`` and ``mp3dec_ex_open()`` release everything they allocated, so ``mp3dec_ex_close()`` is not required and calling it again is a harmless no-op. ``MP3D_E_PARAM`` and a failure to open the file in ``mp3dec_ex_open()`` return before the decoder is initialized, so zero-initialize ``mp3dec_ex_t`` if you call ``mp3dec_ex_close()`` unconditionally.
+
 Example of file decoding with seek capability:
 
 ```c
