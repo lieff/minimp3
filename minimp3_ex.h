@@ -812,17 +812,17 @@ int mp3dec_ex_seek(mp3dec_ex_t *dec, uint64_t position)
     if (dec->samples && position > dec->samples)
         position = dec->samples;
     dec->cur_sample = position;
-    if (position > (UINT64_MAX - (uint64_t)dec->start_delay))
-        position = UINT64_MAX;
-    else
-        position += dec->start_delay;
     if (0 == position)
     {   /* optimize seek to zero, no index needed */
 seek_zero:
         dec->offset  = dec->start_offset;
-        dec->to_skip = 0;
+        dec->to_skip = dec->start_delay;
         goto do_exit;
     }
+    if (position > (UINT64_MAX - (uint64_t)dec->start_delay))
+        position = UINT64_MAX;
+    else
+        position += dec->start_delay;
     if (!dec->indexes_built)
     {   /* no index created yet (vbr tag used to calculate track length or MP3D_DO_NOT_SCAN open flag used) */
         dec->indexes_built = 1;
