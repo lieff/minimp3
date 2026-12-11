@@ -788,18 +788,23 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
 
 #define PEEK_BITS(n)  (bs_cache >> (32 - n))
 #define FLUSH_BITS(n) { bs_cache <<= (n); bs_sh += (n); }
-#define CHECK_BITS    while (bs_sh >= 0) { bs_cache |= (uint32_t)*bs_next_ptr++ << bs_sh; bs_sh -= 8; }
+#define CHECK_BITS    while (bs_sh >= 0 && bs_next_ptr < bs_end) { bs_cache |= (uint32_t)*bs_next_ptr++ << bs_sh; bs_sh -= 8; } /* zero-pad past bs_end */
 #define BSPOS         ((bs_next_ptr - bs->buf)*8 - 24 + bs_sh)
 
     float one = 0.0f;
     int ireg = 0, big_val_cnt = gr_info->big_values;
     const uint8_t *sfb = gr_info->sfbtab;
     const uint8_t *bs_next_ptr = bs->buf + bs->pos/8;
-    uint32_t bs_cache = (((bs_next_ptr[0]*256u + bs_next_ptr[1])*256u + bs_next_ptr[2])*256u + bs_next_ptr[3]) << (bs->pos & 7);
+    const uint8_t *bs_end = bs->buf + bs->limit/8; /* limit is in bits; bytes past the end read as zero */
+    uint32_t bs_cache = 0;
     int pairs_to_decode, np, bs_sh = (bs->pos & 7) - 8;
+    int prefill;
+    for (prefill = 0; prefill < 4; prefill++)
+        bs_cache = (bs_cache << 8) | (bs_next_ptr + prefill < bs_end ? bs_next_ptr[prefill] : 0);
+    bs_cache <<= (bs->pos & 7);
     bs_next_ptr += 4;
 
-    while (big_val_cnt > 0)
+    while (big_val_cnt > 0 && BSPOS <= layer3gr_limit)
     {
         int tab_num = gr_info->table_select[ireg];
         int sfb_cnt = gr_info->region_count[ireg++];
@@ -816,6 +821,8 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
                 {
                     int j, w = 5;
                     int leaf = codebook[PEEK_BITS(w)];
+                    if (BSPOS > layer3gr_limit)
+                        break;
                     while (leaf < 0)
                     {
                         FLUSH_BITS(w);
@@ -853,6 +860,8 @@ static void L3_huffman(float *dst, bs_t *bs, const L3_gr_info_t *gr_info, const 
                 {
                     int j, w = 5;
                     int leaf = codebook[PEEK_BITS(w)];
+                    if (BSPOS > layer3gr_limit)
+                        break;
                     while (leaf < 0)
                     {
                         FLUSH_BITS(w);
