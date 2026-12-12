@@ -988,6 +988,7 @@ size_t mp3dec_ex_read_frame(mp3dec_ex_t *dec, mp3d_sample_t **buf, mp3dec_frame_
             dec_buf = dec->file.buffer + dec->input_consumed;
             if (!(dec->input_filled - dec->input_consumed))
                 return 0;
+            memset(frame_info, 0, sizeof(*frame_info));
             dec->buffer_samples = mp3dec_decode_frame(&dec->mp3d, dec_buf, (int)(dec->input_filled - dec->input_consumed), dec->buffer, frame_info);
             dec->input_consumed += frame_info->frame_bytes;
         } else
@@ -999,9 +1000,17 @@ size_t mp3dec_ex_read_frame(mp3dec_ex_t *dec, mp3d_sample_t **buf, mp3dec_frame_
             buf_size = end_offset - dec->offset;
             if (!buf_size)
                 return 0;
+            memset(frame_info, 0, sizeof(*frame_info));
             dec->buffer_samples = mp3dec_decode_frame(&dec->mp3d, dec_buf, (int)MINIMP3_MIN(buf_size, (uint64_t)INT_MAX), dec->buffer, frame_info);
         }
         dec->buffer_consumed = 0;
+        if (!frame_info->hz)
+        {
+            dec->offset += frame_info->frame_bytes;
+            if (!frame_info->frame_bytes)
+                return 0;
+            continue;
+        }
         if (dec->info.hz != frame_info->hz || dec->info.layer != frame_info->layer)
         {
 return_e_decode:
@@ -1028,7 +1037,7 @@ return_e_decode:
         } else if (dec->to_skip > 0)
         {   /* In mp3 decoding not always can start decode from any frame because of bit reservoir,
                count skip samples for such frames */
-            int frame_samples = hdr_frame_samples(dec_buf)*frame_info->channels;
+            int frame_samples = hdr_frame_samples(dec_buf + frame_info->frame_offset)*frame_info->channels;
             dec->to_skip -= MINIMP3_MIN(frame_samples, dec->to_skip);
         }
         dec->offset += frame_info->frame_bytes;
