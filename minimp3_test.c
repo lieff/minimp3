@@ -942,6 +942,70 @@ static int self_test(const char *input_file_name)
     }
 #endif
 
+    {
+        /* Regression: trailing non-MP3 bytes after the last frame must end cleanly at EOF
+           instead of setting last_error = MP3D_E_DECODE, and a large mid-stream junk gap in
+           callback mode must be skipped rather than aborting with MP3D_E_DECODE. */
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x92, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz */
+        int fsz = hdr_frame_bytes(fh, 0) + hdr_padding(fh);
+        size_t nframes = 12, tail = 32, k;
+        size_t buf_total = nframes * (size_t)fsz + tail;
+        uint8_t *stream = (uint8_t *)malloc(buf_total);
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        size_t r, total_samples = 0;
+        ASSERT(NULL != stream);
+        memset(stream, 0, buf_total);
+        for (k = 0; k < nframes; k++)
+            memcpy(stream + k * (size_t)fsz, fh, 4);
+        memset(stream + nframes * (size_t)fsz, 0x55, tail);
+        ret = mp3dec_ex_open_buf(&dec, stream, buf_total, MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret);
+        do
+        {
+            r = mp3dec_ex_read(&dec, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+            total_samples += r;
+        } while (r);
+        ASSERT(0 == dec.last_error);
+        ASSERT(total_samples >= (nframes - 1) * 1152 * 2);
+        mp3dec_ex_close(&dec);
+        free(stream);
+
+        {
+            size_t gap = MINIMP3_BUF_SIZE + 512;
+            size_t cb_total = nframes * (size_t)fsz + gap + nframes * (size_t)fsz + tail;
+            mem_io_t mio;
+            mp3dec_io_t mem_io;
+            stream = (uint8_t *)malloc(cb_total);
+            ASSERT(NULL != stream);
+            memset(stream, 0, cb_total);
+            for (k = 0; k < nframes; k++)
+                memcpy(stream + k * (size_t)fsz, fh, 4);
+            memset(stream + nframes * (size_t)fsz, 0x55, gap);
+            for (k = 0; k < nframes; k++)
+                memcpy(stream + nframes * (size_t)fsz + gap + k * (size_t)fsz, fh, 4);
+            memset(stream + 2 * nframes * (size_t)fsz + gap, 0x55, tail);
+            mio.data = stream;
+            mio.size = cb_total;
+            mio.pos = 0;
+            mem_io.read = mem_read_cb;
+            mem_io.read_data = &mio;
+            mem_io.seek = mem_seek_cb;
+            mem_io.seek_data = &mio;
+            ret = mp3dec_ex_open_cb(&dec, &mem_io, MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN);
+            ASSERT(0 == ret);
+            total_samples = 0;
+            do
+            {
+                r = mp3dec_ex_read(&dec, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+                total_samples += r;
+            } while (r);
+            ASSERT(0 == dec.last_error);
+            ASSERT(total_samples >= (2 * nframes - 2) * 1152 * 2);
+            mp3dec_ex_close(&dec);
+            free(stream);
+        }
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
