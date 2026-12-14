@@ -811,6 +811,7 @@ int mp3dec_ex_seek(mp3dec_ex_t *dec, uint64_t position)
     if (0 == position)
     {   /* optimize seek to zero, no index needed */
 seek_zero:
+        dec->cur_sample = 0;
         dec->offset  = dec->start_offset;
         dec->to_skip = dec->start_delay;
         goto do_exit;
@@ -842,6 +843,15 @@ seek_zero:
             dec->index.frames[i].offset += dec->start_offset;
         if (dec->detected_samples)
             dec->samples = dec->detected_samples;
+        if (dec->samples && dec->cur_sample > dec->samples)
+        {
+            dec->cur_sample = dec->samples;
+            position = dec->samples;
+            if (position > (UINT64_MAX - (uint64_t)dec->start_delay))
+                position = UINT64_MAX;
+            else
+                position += dec->start_delay;
+        }
     }
     if (!dec->index.frames)
         goto seek_zero; /* no frames in file - seek to zero */
@@ -859,7 +869,7 @@ seek_zero:
         int to_fill_bytes = 511;
         int skip_frames = MINIMP3_PREDECODE_FRAMES
 #ifdef MINIMP3_SEEK_IDX_LINEAR_SEARCH
-         + ((dec->index.frames[i].sample == position) ? 0 : 1)
+         + ((i < dec->index.num_frames && dec->index.frames[i].sample == position) ? 0 : 1)
 #endif
         ;
         i -= MINIMP3_MIN(i, (size_t)skip_frames);

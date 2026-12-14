@@ -1006,6 +1006,37 @@ static int self_test(const char *input_file_name)
         }
     }
 
+    {
+        /* Regression: seeking past EOF after MP3D_DO_NOT_SCAN must clamp cur_sample
+           to the scanned sample count, seeking into the last frame must stay in bounds
+           under linear index search, and empty streams must reset cur_sample to 0. */
+        static const uint8_t empty_buf[64] = { 0 };
+        mp3d_sample_t pcm[32];
+        size_t r;
+        ret = mp3dec_ex_open(&dec, input_file_name, MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN);
+        ASSERT(0 == ret);
+        ret = mp3dec_ex_seek(&dec, (uint64_t)100000000);
+        ASSERT(0 == ret);
+        ASSERT(dec.samples > 0);
+        ASSERT(dec.cur_sample == dec.samples);
+        r = mp3dec_ex_read(&dec, pcm, 32);
+        ASSERT(0 == r);
+        ASSERT(0 == dec.last_error);
+        ret = mp3dec_ex_seek(&dec, dec.samples - 10);
+        ASSERT(0 == ret);
+        r = mp3dec_ex_read(&dec, pcm, 32);
+        ASSERT(10 == r);
+        ASSERT(0 == dec.last_error);
+        mp3dec_ex_close(&dec);
+
+        ret = mp3dec_ex_open_buf(&dec, empty_buf, sizeof(empty_buf), MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret);
+        ret = mp3dec_ex_seek(&dec, 100);
+        ASSERT(0 == ret);
+        ASSERT(0 == dec.cur_sample);
+        mp3dec_ex_close(&dec);
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
