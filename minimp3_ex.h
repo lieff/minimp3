@@ -164,8 +164,8 @@ static void mp3dec_skip_id3v1(const uint8_t *buf, size_t *pbuf_size)
         buf_size -= 32;
         if (tag_size >= 32)
         {
-            uint64_t extra = (uint64_t)(tag_size - 32) + ((flags & 0x80000000u) ? 32 : 0);
-            if ((uint64_t)buf_size >= extra)
+            uint32_t extra = (tag_size - 32) + ((flags & 0x80000000u) ? 32u : 0u);
+            if (buf_size >= extra)
                 buf_size -= (size_t)extra;
         }
     }

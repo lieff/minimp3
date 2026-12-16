@@ -1041,12 +1041,15 @@ static int self_test(const char *input_file_name)
         /* Regression: APEv2 Tag Size includes the 32-byte footer and excludes the
            optional 32-byte header (flags bit 31). Headerless tags must not trim 32 bytes
            from the preceding audio, and tag_size < 32 must not trim past the footer. */
+        static const uint8_t frame_hdr[4] = { 0xff, 0xfb, 0x92, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz */
         uint8_t tag_buf[200];
         size_t rem;
-        FILE *mp3_fp;
-        int mp3_size;
-        uint8_t *mp3_raw, *mp3_ape;
+        int fsz = hdr_frame_bytes(frame_hdr, 0) + hdr_padding(frame_hdr);
+        size_t nframes = 4, audio = nframes*(size_t)fsz + 4, total = audio + 50, k;
+        uint8_t *raw = (uint8_t *)malloc(audio);
+        uint8_t *ape = (uint8_t *)malloc(total);
         mp3dec_file_info_t base_info, ape_info;
+        ASSERT(NULL != raw && NULL != ape);
         memset(tag_buf, 0xaa, sizeof(tag_buf));
 
         /* 100 bytes audio + 18 bytes items + 32 bytes footer (no header, tag_size = 50). */
@@ -1089,26 +1092,24 @@ static int self_test(const char *input_file_name)
         ASSERT(0 == rem);
 
         /* End-to-end decode: appending a headerless APEv2 tag must not drop the last frame. */
-        mp3_fp = fopen(input_file_name, "rb");
-        ASSERT(NULL != mp3_fp);
-        mp3_raw = preload(mp3_fp, &mp3_size);
-        fclose(mp3_fp);
-        ASSERT(NULL != mp3_raw && mp3_size > 0);
-        ret = mp3dec_load_buf(&mp3d, mp3_raw, (size_t)mp3_size, &base_info, 0, 0);
+        memset(raw, 0, audio);
+        for (k = 0; k < nframes; k++)
+            memcpy(raw + k*(size_t)fsz, frame_hdr, 4);
+        memcpy(raw + nframes*(size_t)fsz, frame_hdr, 4); /* stub header, no frame body */
+        memcpy(ape, raw, audio);
+        memset(ape + audio, 0, 50);
+        memcpy(ape + audio + 18, "APETAGEX", 8);
+        ape[audio + 18 + 8] = 0xd0; ape[audio + 18 + 9] = 0x07;
+        ape[audio + 18 + 12] = 50;   /* tag_size = items(18) + footer(32) */
+        ape[audio + 18 + 23] = 0x00; /* no header flag */
+        ret = mp3dec_load_buf(&mp3d, raw, audio, &base_info, 0, 0);
         ASSERT(0 == ret && base_info.samples > 0);
-        mp3_ape = (uint8_t *)malloc((size_t)mp3_size + 50);
-        ASSERT(NULL != mp3_ape);
-        memcpy(mp3_ape, mp3_raw, (size_t)mp3_size);
-        memset(mp3_ape + mp3_size, 0, 50);
-        memcpy(mp3_ape + mp3_size + 18, "APETAGEX", 8);
-        mp3_ape[mp3_size + 18 + 8] = 0xd0; mp3_ape[mp3_size + 18 + 9] = 0x07;
-        mp3_ape[mp3_size + 18 + 12] = 50;
-        ret = mp3dec_load_buf(&mp3d, mp3_ape, (size_t)mp3_size + 50, &ape_info, 0, 0);
+        ret = mp3dec_load_buf(&mp3d, ape, total, &ape_info, 0, 0);
         ASSERT(0 == ret && ape_info.samples == base_info.samples);
         free(base_info.buffer);
         free(ape_info.buffer);
-        free(mp3_ape);
-        free(mp3_raw);
+        free(ape);
+        free(raw);
     }
 
     fclose((FILE*)io.read_data);
