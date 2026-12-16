@@ -1037,6 +1037,80 @@ static int self_test(const char *input_file_name)
         mp3dec_ex_close(&dec);
     }
 
+    {
+        /* Regression: APEv2 Tag Size includes the 32-byte footer and excludes the
+           optional 32-byte header (flags bit 31). Headerless tags must not trim 32 bytes
+           from the preceding audio, and tag_size < 32 must not trim past the footer. */
+        uint8_t tag_buf[200];
+        size_t rem;
+        FILE *mp3_fp;
+        int mp3_size;
+        uint8_t *mp3_raw, *mp3_ape;
+        mp3dec_file_info_t base_info, ape_info;
+        memset(tag_buf, 0xaa, sizeof(tag_buf));
+
+        /* 100 bytes audio + 18 bytes items + 32 bytes footer (no header, tag_size = 50). */
+        memset(tag_buf + 118, 0, 32);
+        memcpy(tag_buf + 118, "APETAGEX", 8);
+        tag_buf[118 + 8] = 0xd0; tag_buf[118 + 9] = 0x07; /* version 2000 */
+        tag_buf[118 + 12] = 50;                           /* tag_size = 50 */
+        tag_buf[118 + 23] = 0x00;                         /* no header flag */
+        rem = 150;
+        mp3dec_skip_id3v1(tag_buf, &rem);
+        ASSERT(100 == rem);
+
+        /* 100 bytes audio + 32 bytes header + 18 bytes items + 32 bytes footer (tag_size = 50). */
+        memset(tag_buf, 0xaa, sizeof(tag_buf));
+        memset(tag_buf + 150, 0, 32);
+        memcpy(tag_buf + 150, "APETAGEX", 8);
+        tag_buf[150 + 8] = 0xd0; tag_buf[150 + 9] = 0x07;
+        tag_buf[150 + 12] = 50;
+        tag_buf[150 + 23] = 0x80;                         /* contains header */
+        rem = 182;
+        mp3dec_skip_id3v1(tag_buf, &rem);
+        ASSERT(100 == rem);
+
+        /* Corrupt tag_size < 32: strip only the 32-byte footer. */
+        memset(tag_buf, 0xaa, sizeof(tag_buf));
+        memset(tag_buf + 100, 0, 32);
+        memcpy(tag_buf + 100, "APETAGEX", 8);
+        tag_buf[100 + 12] = 10;
+        tag_buf[100 + 23] = 0x00;
+        rem = 132;
+        mp3dec_skip_id3v1(tag_buf, &rem);
+        ASSERT(100 == rem);
+
+        /* Standalone 32-byte empty headerless APE footer. */
+        memset(tag_buf, 0, 32);
+        memcpy(tag_buf, "APETAGEX", 8);
+        tag_buf[12] = 32;
+        rem = 32;
+        mp3dec_skip_id3v1(tag_buf, &rem);
+        ASSERT(0 == rem);
+
+        /* End-to-end decode: appending a headerless APEv2 tag must not drop the last frame. */
+        mp3_fp = fopen(input_file_name, "rb");
+        ASSERT(NULL != mp3_fp);
+        mp3_raw = preload(mp3_fp, &mp3_size);
+        fclose(mp3_fp);
+        ASSERT(NULL != mp3_raw && mp3_size > 0);
+        ret = mp3dec_load_buf(&mp3d, mp3_raw, (size_t)mp3_size, &base_info, 0, 0);
+        ASSERT(0 == ret && base_info.samples > 0);
+        mp3_ape = (uint8_t *)malloc((size_t)mp3_size + 50);
+        ASSERT(NULL != mp3_ape);
+        memcpy(mp3_ape, mp3_raw, (size_t)mp3_size);
+        memset(mp3_ape + mp3_size, 0, 50);
+        memcpy(mp3_ape + mp3_size + 18, "APETAGEX", 8);
+        mp3_ape[mp3_size + 18 + 8] = 0xd0; mp3_ape[mp3_size + 18 + 9] = 0x07;
+        mp3_ape[mp3_size + 18 + 12] = 50;
+        ret = mp3dec_load_buf(&mp3d, mp3_ape, (size_t)mp3_size + 50, &ape_info, 0, 0);
+        ASSERT(0 == ret && ape_info.samples == base_info.samples);
+        free(base_info.buffer);
+        free(ape_info.buffer);
+        free(mp3_ape);
+        free(mp3_raw);
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;

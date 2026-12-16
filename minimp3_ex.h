@@ -156,15 +156,18 @@ static void mp3dec_skip_id3v1(const uint8_t *buf, size_t *pbuf_size)
         buf_size -= 128;
 #endif
 #ifndef MINIMP3_NOSKIP_APEV2
-    if (buf_size > 32 && !memcmp(buf + buf_size - 32, "APETAGEX", 8))
+    if (buf_size >= 32 && !memcmp(buf + buf_size - 32, "APETAGEX", 8))
     {
-        const uint8_t *tag;
-        uint32_t tag_size;
+        const uint8_t *tag = buf + buf_size - 32;
+        uint32_t tag_size = ((uint32_t)tag[15] << 24) | ((uint32_t)tag[14] << 16) | ((uint32_t)tag[13] << 8) | tag[12];
+        uint32_t flags = ((uint32_t)tag[23] << 24) | ((uint32_t)tag[22] << 16) | ((uint32_t)tag[21] << 8) | tag[20];
         buf_size -= 32;
-        tag = buf + buf_size + 8 + 4;
-        tag_size = ((uint32_t)tag[3] << 24) | (tag[2] << 16) | (tag[1] << 8) | tag[0];
-        if (buf_size >= tag_size)
-            buf_size -= tag_size;
+        if (tag_size >= 32)
+        {
+            uint64_t extra = (uint64_t)(tag_size - 32) + ((flags & 0x80000000u) ? 32 : 0);
+            if ((uint64_t)buf_size >= extra)
+                buf_size -= (size_t)extra;
+        }
     }
 #endif
     *pbuf_size = buf_size;
