@@ -778,6 +778,10 @@ static int self_test(const char *input_file_name)
     ASSERT(MP3D_E_PARAM == ret);
     ret = mp3dec_ex_open(&dec, input_file_name, MP3D_SEEK_TO_SAMPLE | (MP3D_FLAGS_MASK + 1));
     ASSERT(MP3D_E_PARAM == ret);
+    memset(&dec, 0x5a, sizeof(dec));
+    ret = mp3dec_ex_open(&dec, input_file_name, MP3D_SEEK_TO_SAMPLE | (MP3D_FLAGS_MASK + 1));
+    ASSERT(MP3D_E_PARAM == ret);
+    ASSERT(NULL == dec.file.buffer && NULL == dec.index.frames && NULL == dec.io);
     ret = mp3dec_ex_open(&dec, "not_foud", MP3D_SEEK_TO_SAMPLE);
     ASSERT(MP3D_E_IOERROR == ret);
 
