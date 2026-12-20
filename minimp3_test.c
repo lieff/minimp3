@@ -1116,6 +1116,52 @@ static int self_test(const char *input_file_name)
         free(raw);
     }
 
+    {
+        /* Regression: mp3dec_iterate_cb() sets eof = 1 when the initial read returns
+           fewer than buf_size bytes, so it must strip trailing ID3v1/APEv2 tags on eof
+           even when filled >= MINIMP3_BUF_SIZE. */
+        static const uint8_t frame_hdr[4] = { 0xff, 0xfb, 0x92, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz */
+        int fsz = hdr_frame_bytes(frame_hdr, 0) + hdr_padding(frame_hdr);
+        size_t nframes = 48, audio = nframes*(size_t)fsz;
+        size_t tag_items = (size_t)fsz * 2, tag_size = tag_items + 32;
+        size_t total = audio + tag_size, k;
+        uint8_t *stream = (uint8_t *)malloc(total);
+        uint8_t *io_buf = (uint8_t *)malloc(MINIMP3_IO_SIZE);
+        mem_io_t mio;
+        mp3dec_io_t mem_io;
+        iterate_track_t buf_tr, cb_tr;
+        ASSERT(NULL != stream && NULL != io_buf);
+        ASSERT(audio >= MINIMP3_BUF_SIZE && total < MINIMP3_IO_SIZE);
+        memset(stream, 0, total);
+        for (k = 0; k < nframes; k++)
+            memcpy(stream + k*(size_t)fsz, frame_hdr, 4);
+        /* Place valid MP3 frames inside an APEv2 tag body; they must not be iterated. */
+        memcpy(stream + audio, frame_hdr, 4);
+        memcpy(stream + audio + (size_t)fsz, frame_hdr, 4);
+        memcpy(stream + audio + tag_items, "APETAGEX", 8);
+        stream[audio + tag_items + 8]  = 0xd0;
+        stream[audio + tag_items + 9]  = 0x07;
+        stream[audio + tag_items + 12] = (uint8_t)(tag_size & 0xff);
+        stream[audio + tag_items + 13] = (uint8_t)((tag_size >> 8) & 0xff);
+        stream[audio + tag_items + 14] = (uint8_t)((tag_size >> 16) & 0xff);
+        stream[audio + tag_items + 15] = (uint8_t)((tag_size >> 24) & 0xff);
+        memset(&buf_tr, 0, sizeof(buf_tr));
+        memset(&cb_tr, 0, sizeof(cb_tr));
+        ret = mp3dec_iterate_buf(stream, total, track_iterate_cb, &buf_tr);
+        ASSERT(0 == ret && (int)nframes == buf_tr.count);
+        mio.data = stream;
+        mio.size = total;
+        mio.pos = 0;
+        mem_io.read = mem_read_cb;
+        mem_io.read_data = &mio;
+        mem_io.seek = mem_seek_cb;
+        mem_io.seek_data = &mio;
+        ret = mp3dec_iterate_cb(&mem_io, io_buf, MINIMP3_IO_SIZE, track_iterate_cb, &cb_tr);
+        ASSERT(0 == ret && buf_tr.count == cb_tr.count);
+        free(io_buf);
+        free(stream);
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;

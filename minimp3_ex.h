@@ -632,7 +632,7 @@ int mp3dec_iterate_cb(mp3dec_io_t *io, uint8_t *buf, size_t buf_size, MP3D_ITERA
     }
     if (filled < buf_size)
         eof = 1;
-    if (filled < MINIMP3_BUF_SIZE)
+    if (eof)
         mp3dec_skip_id3v1(buf, &filled);
     do
     {
