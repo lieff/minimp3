@@ -1162,6 +1162,54 @@ static int self_test(const char *input_file_name)
         free(stream);
     }
 
+    {
+        /* Regression: mp3dec_ex_seek() bit-reservoir walk must guard frame_size
+           against < HDR_SIZE (e.g. a free-format frame in a CBR stream) and
+           against exceeding the buffer size instead of underflowing frame_size - HDR_SIZE. */
+        static const uint8_t cbr_hdr[4]  = { 0xff, 0xfb, 0x90, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz */
+        static const uint8_t free_hdr[4] = { 0xff, 0xfb, 0x00, 0x00 }; /* MPEG-1 L3, free-format, 44.1 kHz */
+        int fsz = hdr_frame_bytes(cbr_hdr, 0);
+        size_t nframes = 350, total = nframes*(size_t)fsz, k, free_idx = 0;
+        uint8_t *stream = (uint8_t *)malloc(total);
+        mem_io_t mio;
+        mp3dec_io_t mem_io;
+        mp3dec_ex_t ex;
+        ASSERT(NULL != stream);
+        ASSERT(total > MINIMP3_IO_SIZE);
+        memset(stream, 0, total);
+        for (k = 0; k < nframes; k++)
+            memcpy(stream + k*(size_t)fsz, (k >= 20 && k <= 40) ? free_hdr : cbr_hdr, 4);
+
+        ret = mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret);
+        for (k = 0; k < ex.index.num_frames; k++)
+        {
+            if (stream[ex.index.frames[k].offset + 2] == 0x00)
+            {
+                free_idx = k;
+                break;
+            }
+        }
+        ASSERT(free_idx > 0 && free_idx + 3 < ex.index.num_frames);
+        ret = mp3dec_ex_seek(&ex, ex.index.frames[free_idx + 3].sample);
+        ASSERT(0 == ret);
+        mp3dec_ex_close(&ex);
+
+        mio.data = stream;
+        mio.size = total;
+        mio.pos = 0;
+        mem_io.read = mem_read_cb;
+        mem_io.read_data = &mio;
+        mem_io.seek = mem_seek_cb;
+        mem_io.seek_data = &mio;
+        ret = mp3dec_ex_open_cb(&ex, &mem_io, MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret && free_idx + 3 < ex.index.num_frames);
+        ret = mp3dec_ex_seek(&ex, ex.index.frames[free_idx + 3].sample);
+        ASSERT(0 == ret);
+        mp3dec_ex_close(&ex);
+        free(stream);
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
