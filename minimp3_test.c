@@ -504,6 +504,22 @@ static int mem_seek_cb(uint64_t position, void *user_data)
 
 typedef struct
 {
+    mem_io_t mio;
+    size_t max_read;
+} guarded_io_t;
+
+static size_t guarded_read_cb(void *buf, size_t size, void *user_data)
+{
+    guarded_io_t *g = (guarded_io_t *)user_data;
+    if (size > g->max_read)
+        g->max_read = size;
+    if (size > MINIMP3_IO_SIZE)
+        return 0;
+    return mem_read_cb(buf, size, &g->mio);
+}
+
+typedef struct
+{
     int count;
     uint64_t first_offset;
     uint64_t last_offset;
@@ -1171,9 +1187,11 @@ static int self_test(const char *input_file_name)
         int fsz = hdr_frame_bytes(cbr_hdr, 0);
         size_t nframes = 350, total = nframes*(size_t)fsz, k, free_idx = 0;
         uint8_t *stream = (uint8_t *)malloc(total);
-        mem_io_t mio;
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        guarded_io_t gio;
         mp3dec_io_t mem_io;
         mp3dec_ex_t ex;
+        size_t readed;
         ASSERT(NULL != stream);
         ASSERT(total > MINIMP3_IO_SIZE);
         memset(stream, 0, total);
@@ -1184,7 +1202,7 @@ static int self_test(const char *input_file_name)
         ASSERT(0 == ret);
         for (k = 0; k < ex.index.num_frames; k++)
         {
-            if (stream[ex.index.frames[k].offset + 2] == 0x00)
+            if (!memcmp(stream + ex.index.frames[k].offset, free_hdr, 4))
             {
                 free_idx = k;
                 break;
@@ -1193,19 +1211,28 @@ static int self_test(const char *input_file_name)
         ASSERT(free_idx > 0 && free_idx + 3 < ex.index.num_frames);
         ret = mp3dec_ex_seek(&ex, ex.index.frames[free_idx + 3].sample);
         ASSERT(0 == ret);
+        /* the walk must not start decoding at the frame whose size it could not compute */
+        ASSERT(ex.offset == ex.index.frames[free_idx + 1].offset);
+        readed = mp3dec_ex_read(&ex, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+        ASSERT(readed > 0 && 0 == ex.last_error);
         mp3dec_ex_close(&ex);
 
-        mio.data = stream;
-        mio.size = total;
-        mio.pos = 0;
-        mem_io.read = mem_read_cb;
-        mem_io.read_data = &mio;
+        gio.mio.data = stream;
+        gio.mio.size = total;
+        gio.mio.pos = 0;
+        gio.max_read = 0;
+        mem_io.read = guarded_read_cb;
+        mem_io.read_data = &gio;
         mem_io.seek = mem_seek_cb;
-        mem_io.seek_data = &mio;
+        mem_io.seek_data = &gio.mio;
         ret = mp3dec_ex_open_cb(&ex, &mem_io, MP3D_SEEK_TO_SAMPLE);
         ASSERT(0 == ret && free_idx + 3 < ex.index.num_frames);
         ret = mp3dec_ex_seek(&ex, ex.index.frames[free_idx + 3].sample);
+        /* frame_size - HDR_SIZE must not underflow into a huge read request */
+        ASSERT(gio.max_read <= MINIMP3_IO_SIZE);
         ASSERT(0 == ret);
+        readed = mp3dec_ex_read(&ex, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+        ASSERT(readed > 0 && 0 == ex.last_error);
         mp3dec_ex_close(&ex);
         free(stream);
     }
