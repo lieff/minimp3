@@ -1319,6 +1319,36 @@ static int self_test(const char *input_file_name)
         }
     }
 
+    {
+        /* Regression: a failing io callback in the first mp3dec_ex_seek() must not leave
+           buffer_consumed != buffer_samples. mp3dec_ex_read_frame() only decodes a fresh frame
+           while the counters are equal, so (size_t)(buffer_samples - buffer_consumed) becomes a
+           huge count and the memcpy in mp3dec_ex_read() runs past dec->buffer. Sweep every io
+           operation the seek can fail in. */
+        int fail_at;
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        for (fail_at = 0; fail_at < 12; fail_at++)
+        {
+            size_t r;
+            io_num = 0;
+            ret = mp3dec_ex_open_cb(&dec, &io, MP3D_SEEK_TO_SAMPLE | MP3D_DO_NOT_SCAN);
+            ASSERT(0 == ret);
+            ASSERT(!dec.indexes_built); /* the seek below is the one that builds the index */
+            io_num = 0;
+            r = mp3dec_ex_read(&dec, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+            ASSERT(MINIMP3_MAX_SAMPLES_PER_FRAME == r);
+            ASSERT(dec.buffer_consumed == dec.buffer_samples);
+            io_num = 0;
+            fail_io_num = fail_at;
+            mp3dec_ex_seek(&dec, MINIMP3_MAX_SAMPLES_PER_FRAME*2);
+            fail_io_num = -1;
+            /* whatever the seek returned, the buffered audio must stay consistent */
+            ASSERT(dec.buffer_consumed <= dec.buffer_samples);
+            mp3dec_ex_read(&dec, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME); /* must stay inside dec->buffer */
+            mp3dec_ex_close(&dec);
+        }
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;

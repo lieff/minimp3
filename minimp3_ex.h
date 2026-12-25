@@ -805,6 +805,10 @@ int mp3dec_ex_seek(mp3dec_ex_t *dec, uint64_t position)
     size_t i;
     if (!dec)
         return MP3D_E_PARAM;
+    dec->buffer_samples  = 0;
+    dec->buffer_consumed = 0;
+    dec->input_consumed  = 0;
+    dec->input_filled    = 0;
     if (!(dec->flags & MP3D_SEEK_TO_SAMPLE))
     {
         if (dec->io)
@@ -843,11 +847,15 @@ seek_zero:
             if (dec->io->seek(dec->start_offset, dec->io->seek_data))
                 return MP3D_E_IOERROR;
             ret = mp3dec_iterate_cb(dec->io, (uint8_t *)dec->file.buffer, dec->file.size, mp3dec_load_index, dec);
+            dec->buffer_samples  = 0;
+            dec->buffer_consumed = 0;
             if (ret && MP3D_E_USER != ret)
                 return ret;
         } else
         {
             int ret = mp3dec_iterate_buf(dec->file.buffer + dec->start_offset, dec->file.size - dec->start_offset, mp3dec_load_index, dec);
+            dec->buffer_samples  = 0;
+            dec->buffer_consumed = 0;
             if (ret && MP3D_E_USER != ret)
                 return ret;
         }
@@ -995,6 +1003,8 @@ size_t mp3dec_ex_read_frame(mp3dec_ex_t *dec, mp3d_sample_t **buf, mp3dec_frame_
         return 0; /* error eof state, seek can reset it */
     *buf = NULL;
     end_offset = dec->end_offset ? dec->end_offset : dec->file.size;
+    if (dec->buffer_consumed > dec->buffer_samples)
+        dec->buffer_consumed = dec->buffer_samples; /* never index past dec->buffer */
     while (dec->buffer_consumed == dec->buffer_samples)
     {
         const uint8_t *dec_buf;
