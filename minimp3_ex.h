@@ -205,10 +205,15 @@ static void mp3dec_skip_id3(const uint8_t **pbuf, size_t *pbuf_size)
     *pbuf_size = buf_size;
 }
 
-static int mp3dec_check_vbrtag(const uint8_t *frame, int frame_size, uint32_t *frames, int *delay, int *padding)
+static int mp3dec_is_vbrtag(const uint8_t *tag)
 {
     static const char g_xing_tag[4] = { 'X', 'i', 'n', 'g' };
     static const char g_info_tag[4] = { 'I', 'n', 'f', 'o' };
+    return !memcmp(g_xing_tag, tag, 4) || !memcmp(g_info_tag, tag, 4);
+}
+
+static int mp3dec_check_vbrtag(const uint8_t *frame, int frame_size, uint32_t *frames, int *delay, int *padding)
+{
 #define FRAMES_FLAG     1
 #define BYTES_FLAG      2
 #define TOC_FLAG        4
@@ -225,19 +230,23 @@ static int mp3dec_check_vbrtag(const uint8_t *frame, int frame_size, uint32_t *f
     int flags;
     if (frame_size < (int)(HDR_SIZE + 8))
         return 0;
-    bs_init(bs, frame + HDR_SIZE, frame_size - HDR_SIZE);
-    if (HDR_IS_CRC(frame))
-        get_bits(bs, 16);
-    if (L3_read_side_info(bs, gr_info, frame) < 0)
-        return 0; /* side info corrupted */
-
     frame_size_u = (size_t)frame_size;
-    tag_off = HDR_SIZE + bs->pos/8;
-    if (tag_off > frame_size_u || frame_size_u - tag_off < 8)
-        return 0;
+    /* LAME puts the tag at the same offset with and without CRC, so with CRC it overlaps the side info. */
+    tag_off = HDR_SIZE + (HDR_TEST_MPEG1(frame) ? (HDR_IS_MONO(frame) ? 17 : 32) : (HDR_IS_MONO(frame) ? 9 : 17));
+    if (!HDR_IS_CRC(frame) || frame_size_u < tag_off + 8 || !mp3dec_is_vbrtag(frame + tag_off))
+    {
+        bs_init(bs, frame + HDR_SIZE, frame_size - HDR_SIZE);
+        if (HDR_IS_CRC(frame))
+            get_bits(bs, 16);
+        if (L3_read_side_info(bs, gr_info, frame) < 0)
+            return 0; /* side info corrupted */
+        tag_off = HDR_SIZE + bs->pos/8;
+        if (tag_off > frame_size_u || frame_size_u - tag_off < 8)
+            return 0;
+        if (!mp3dec_is_vbrtag(frame + tag_off))
+            return 0;
+    }
     tag = frame + tag_off;
-    if (memcmp(g_xing_tag, tag, 4) && memcmp(g_info_tag, tag, 4))
-        return 0;
     flags = tag[7];
     if (!((flags & FRAMES_FLAG)))
         return -1;
