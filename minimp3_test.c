@@ -1349,6 +1349,67 @@ static int self_test(const char *input_file_name)
         }
     }
 
+    {
+        /* Regression: every row of the mixed-block scalefactor band table must hold
+           exactly the bands L3_read_side_info() reports, because L3_reorder() walks a
+           row up to its terminating zero. The 8 kHz (MPEG-2.5) row carried 11 short
+           bands instead of 10 and only 48 of the 72 lines the long blocks keep, so a
+           mixed 8 kHz frame reordered 24 floats past the end of a channel array. The
+           extra floats stay inside mp3dec_scratch_t (they land in the other channel's
+           array, or in the scalefactors), which is why sanitizers do not report it,
+           but they are read back into the reordered lines, so such frames also sound
+           wrong. */
+        static const uint8_t mpeg1_side[17] = { 0, 0, 0, 0, 0, 0, 0x1a, 0, 0, 0, 0, 0, 0, 0x03, 0x40, 0, 0 };
+        static const uint8_t mpeg2_side[9]  = { 0, 0, 0, 0, 0, 0x01, 0xa0, 0, 0 };
+        static const struct { uint8_t b1, b2; int mpeg1; unsigned hz; } g_mixed_rates[] = {
+            { 0xfb, 0x10, 1, 44100 }, { 0xfb, 0x14, 1, 48000 }, { 0xfb, 0x18, 1, 32000 },
+            { 0xf3, 0x10, 0, 22050 }, { 0xf3, 0x14, 0, 24000 }, { 0xf3, 0x18, 0, 16000 },
+            { 0xe3, 0x10, 0, 11025 }, { 0xe3, 0x14, 0, 12000 }, { 0xe3, 0x18, 0,  8000 }
+        };
+        /* one 8 kHz mono frame to decode for real: 576/8*8 = 72 bytes at 8 kbps */
+        static const uint8_t frame[72] = { 0xff, 0xe3, 0x18, 0xc0, 0, 0, 0, 0, 0, 0x01, 0xa0, 0, 0 };
+        mp3dec_t d;
+        mp3dec_frame_info_t finfo;
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        bs_t bs;
+        L3_gr_info_t gr[2];
+        int k, n, sum, lines;
+
+        for (k = 0; k < (int)(sizeof(g_mixed_rates)/sizeof(g_mixed_rates[0])); k++)
+        {
+            uint8_t hdr[4];
+            const uint8_t *side;
+            hdr[0] = 0xff; hdr[1] = g_mixed_rates[k].b1;
+            hdr[2] = g_mixed_rates[k].b2; hdr[3] = 0xc0; /* mono */
+            ASSERT(g_mixed_rates[k].hz == hdr_sample_rate_hz(hdr));
+            /* side info: short block with mixed_block_flag=1, no main data */
+            side = g_mixed_rates[k].mpeg1 ? mpeg1_side : mpeg2_side;
+            memset(gr, 0, sizeof(gr));
+            bs_init(&bs, side, g_mixed_rates[k].mpeg1 ? (int)sizeof(mpeg1_side) : (int)sizeof(mpeg2_side));
+            ASSERT(0 == L3_read_side_info(&bs, gr, hdr));
+            ASSERT(SHORT_BLOCK_TYPE == gr[0].block_type && 0 != gr[0].mixed_block_flag);
+            ASSERT((g_mixed_rates[k].mpeg1 ? 8 : 6) == gr[0].n_long_sfb && 30 == gr[0].n_short_sfb);
+            for (n = 0; gr[0].sfbtab[n]; n++) {}
+            ASSERT((int)gr[0].n_long_sfb + (int)gr[0].n_short_sfb == n); /* 8 kHz row had 39 */
+            /* the long bands must cover exactly the lines L3_decode() leaves to them,
+               and the walk L3_reorder() does must stop exactly at the last line */
+            lines = (int)(2 << (HDR_GET_MY_SAMPLE_RATE(hdr) == 2))*18;
+            for (n = 0, sum = 0; n < (int)gr[0].n_long_sfb; n++)
+                sum += gr[0].sfbtab[n];
+            ASSERT(lines == sum); /* 8 kHz row covered only 48 of the 72 lines */
+            for (n = gr[0].n_long_sfb; gr[0].sfbtab[n]; n += 3)
+                lines += 3*gr[0].sfbtab[n];
+            ASSERT(576 == lines); /* 8 kHz row reached 600 */
+        }
+
+        ASSERT(576 == hdr_frame_samples(frame));
+        ASSERT(2 == HDR_GET_MY_SAMPLE_RATE(frame)); /* the 8 kHz row of the tables */
+        ASSERT((int)sizeof(frame) == hdr_frame_bytes(frame, 0) + hdr_padding(frame));
+        mp3dec_init(&d);
+        ASSERT(576 == mp3dec_decode_frame(&d, frame, (int)sizeof(frame), pcm, &finfo));
+        ASSERT(1 == finfo.channels && 8000 == finfo.hz);
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
