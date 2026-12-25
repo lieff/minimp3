@@ -354,6 +354,7 @@ Example of file decoding with seek capability:
 ## Interesting links
 
  * https://keyj.emphy.de/minimp3/
+ * https://github.com/robbie01/nanomp3
  * https://github.com/technosaurus/PDMP3
  * https://github.com/technosaurus/PDMP2
  * https://github.com/packjpg/packMP3
