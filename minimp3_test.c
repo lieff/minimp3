@@ -1238,6 +1238,44 @@ static int self_test(const char *input_file_name)
     }
 
     {
+        uint8_t exact_xing[156];
+        uint8_t short_ext[182];
+        mp3dec_ex_t ex;
+        /* MPEG-1 Layer III, 48 kbps, 44100 Hz, stereo: 156 bytes exact (0 bytes left for LAME ext) */
+        memset(exact_xing, 0, sizeof(exact_xing));
+        exact_xing[0] = 0xFF;
+        exact_xing[1] = 0xFB;
+        exact_xing[2] = 0x30;
+        exact_xing[3] = 0x00;
+        memcpy(exact_xing + 36, "Xing", 4);
+        exact_xing[43] = 0x0F;
+        exact_xing[47] = 12;
+        ret = mp3dec_ex_open_buf(&ex, exact_xing, sizeof(exact_xing), MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret);
+        ASSERT(1 == ex.vbr_tag_found);
+        ASSERT(12 * 1152 * 2 == ex.samples);
+        ASSERT(sizeof(exact_xing) == ex.start_offset);
+        mp3dec_ex_close(&ex);
+
+        /* MPEG-1 Layer III, 56 kbps, 44100 Hz, stereo: 182 bytes (26 bytes left, shorter than 36-byte LAME ext) */
+        memset(short_ext, 0, sizeof(short_ext));
+        short_ext[0] = 0xFF;
+        short_ext[1] = 0xFB;
+        short_ext[2] = 0x40;
+        short_ext[3] = 0x00;
+        memcpy(short_ext + 36, "Xing", 4);
+        short_ext[43] = 0x0F;
+        short_ext[47] = 7;
+        memcpy(short_ext + 156, "LAME3.99", 8);
+        ret = mp3dec_ex_open_buf(&ex, short_ext, sizeof(short_ext), MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret);
+        ASSERT(1 == ex.vbr_tag_found);
+        ASSERT(7 * 1152 * 2 == ex.samples);
+        ASSERT(sizeof(short_ext) == ex.start_offset);
+        mp3dec_ex_close(&ex);
+    }
+
+    {
         /* Regression: with CRC protection (lame -p) the VBR tag stays at the offset it has
            without CRC, so the tag frame must not be decoded as audio. */
         static const uint8_t frame_hdr[2][4] = {

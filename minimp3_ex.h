@@ -276,12 +276,12 @@ static int mp3dec_check_vbrtag(const uint8_t *frame, int frame_size, uint32_t *f
     }
     *delay = *padding = 0;
     if (frame_size_u - tag_off < 1)
-        return 0;
+        return 1;
     tag = frame + tag_off;
     if (*tag)
     {   /* extension, LAME, Lavc, etc. Should be the same structure. */
         if (frame_size_u - tag_off <= 35)
-            return 0;
+            return 1;
         tag_off += 21;
         tag = frame + tag_off;
         *delay   = ((tag[0] << 4) | (tag[1] >> 4)) + (528 + 1);
