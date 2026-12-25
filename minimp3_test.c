@@ -1237,6 +1237,50 @@ static int self_test(const char *input_file_name)
         free(stream);
     }
 
+    {
+        /* Regression: with CRC protection (lame -p) the VBR tag stays at the offset it has
+           without CRC, so the tag frame must not be decoded as audio. */
+        static const uint8_t frame_hdr[2][4] = {
+            { 0xff, 0xfa, 0x90, 0x00 }, /* MPEG-1 L3, 128 kbps, 44.1 kHz, stereo, CRC */
+            { 0xff, 0xf2, 0x80, 0xc0 }  /* MPEG-2 L3, 64 kbps, 22.05 kHz, mono, CRC */
+        };
+        static const int tag_offset[2] = { 36, 13 };
+        int j;
+        for (j = 0; j < 2; j++)
+        {
+            int fsz = hdr_frame_bytes(frame_hdr[j], 0), channels = j ? 1 : 2;
+            size_t nframes = 12, total = (nframes + 1)*(size_t)fsz, k;
+            uint8_t *stream = (uint8_t *)malloc(total), *tag = stream + tag_offset[j];
+            mp3dec_file_info_t track;
+            mp3dec_ex_t ex;
+            uint64_t samples = (nframes*hdr_frame_samples(frame_hdr[j]) - 576 - 529 - 100)*channels;
+            ASSERT(NULL != stream);
+            memset(stream, 0, total);
+            for (k = 0; k <= nframes; k++)
+                memcpy(stream + k*(size_t)fsz, frame_hdr[j], 4);
+            memcpy(tag, j ? "Info" : "Xing", 4);
+            tag[7]  = 1; /* only the frame count is present */
+            tag[11] = (uint8_t)nframes;
+            memcpy(tag + 12, "LAME4.0", 7);
+            tag[12 + 21] = 0x24; /* delay = 576, padding = 529 + 100 */
+            tag[12 + 22] = 0x02;
+            tag[12 + 23] = 0x75;
+
+            ret = mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE);
+            ASSERT(0 == ret);
+            ASSERT(1 == ex.vbr_tag_found);
+            ASSERT((uint64_t)fsz == ex.start_offset);
+            ASSERT(samples == ex.samples);
+            mp3dec_ex_close(&ex);
+
+            ret = mp3dec_load_buf(&mp3d, stream, total, &track, 0, 0);
+            ASSERT(0 == ret);
+            ASSERT(samples == track.samples);
+            free(track.buffer);
+            free(stream);
+        }
+    }
+
     fclose((FILE*)io.read_data);
     printf("passed\n");
     return 0;
