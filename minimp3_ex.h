@@ -445,8 +445,15 @@ int mp3dec_load_cb(mp3dec_t *dec, mp3dec_io_t *io, uint8_t *buf, size_t buf_size
             detected_samples = samples*(uint64_t)frames;
             if (detected_samples >= (uint64_t)to_skip)
                 detected_samples -= to_skip;
-            if (padding > 0 && detected_samples >= (uint64_t)padding)
-                detected_samples -= padding;
+            else
+                detected_samples = 0;
+            if (padding > 0)
+            {
+                if (detected_samples >= (uint64_t)padding)
+                    detected_samples -= padding;
+                else
+                    detected_samples = 0;
+            }
             if (!detected_samples)
                 return 0;
         }
@@ -715,8 +722,15 @@ static int mp3dec_load_index(void *user_data, const uint8_t *frame, int frame_si
                 dec->samples = hdr_frame_samples(frame)*info->channels*(uint64_t)frames;
                 if (dec->samples >= (uint64_t)dec->start_delay)
                     dec->samples -= dec->start_delay;
-                if (padding > 0 && dec->samples >= (uint64_t)padding)
-                    dec->samples -= padding;
+                else
+                    dec->samples = 0;
+                if (padding > 0)
+                {
+                    if (dec->samples >= (uint64_t)padding)
+                        dec->samples -= padding;
+                    else
+                        dec->samples = 0;
+                }
                 dec->detected_samples = dec->samples;
                 dec->vbr_tag_found = 1;
                 return MP3D_E_USER;

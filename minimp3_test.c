@@ -1320,6 +1320,50 @@ static int self_test(const char *input_file_name)
     }
 
     {
+        /* Regression: VBR delay/padding exceeding total frame samples must saturate to 0
+           instead of leaving the unsubtracted sample count intact. */
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x90, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz, stereo */
+        int fsz = hdr_frame_bytes(fh, 0);
+        size_t total = 2 * (size_t)fsz;
+        uint8_t *stream = (uint8_t *)malloc(total);
+        mp3dec_file_info_t track;
+        mp3dec_ex_t ex;
+        ASSERT(NULL != stream);
+
+        /* Case 1: 1 frame (1152 samples/ch), delay = 1000 + 529 = 1529 > 1152. */
+        memset(stream, 0, total);
+        memcpy(stream, fh, 4);
+        memcpy(stream + fsz, fh, 4);
+        memcpy(stream + 36, "Xing", 4);
+        stream[36 + 7] = 1;
+        stream[36 + 11] = 1;
+        memcpy(stream + 36 + 12, "LAME4.0", 7);
+        stream[36 + 12 + 21] = 0x3e; /* delay=1000 (0x3e8), padding=0 */
+        stream[36 + 12 + 22] = 0x80;
+        stream[36 + 12 + 23] = 0x00;
+
+        ret = mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret && 1 == ex.vbr_tag_found && 0 == ex.samples);
+        mp3dec_ex_close(&ex);
+
+        ret = mp3dec_load_buf(&mp3d, stream, total, &track, 0, 0);
+        ASSERT(0 == ret && 0 == track.samples && NULL == track.buffer);
+
+        /* Case 2: 1 frame (1152 samples/ch), delay = 576 + 529 = 1105 (47 left), padding = 1000 - 529 = 471 > 47. */
+        stream[36 + 12 + 21] = 0x24; /* delay=576 (0x240), padding=1000 (0x3e8) */
+        stream[36 + 12 + 22] = 0x03;
+        stream[36 + 12 + 23] = 0xe8;
+
+        ret = mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE);
+        ASSERT(0 == ret && 1 == ex.vbr_tag_found && 0 == ex.samples);
+        mp3dec_ex_close(&ex);
+
+        ret = mp3dec_load_buf(&mp3d, stream, total, &track, 0, 0);
+        ASSERT(0 == ret && 0 == track.samples && NULL == track.buffer);
+        free(stream);
+    }
+
+    {
         /* Regression: a failing io callback in the first mp3dec_ex_seek() must not leave
            buffer_consumed != buffer_samples. mp3dec_ex_read_frame() only decodes a fresh frame
            while the counters are equal, so (size_t)(buffer_samples - buffer_consumed) becomes a
