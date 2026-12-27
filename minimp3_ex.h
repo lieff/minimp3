@@ -875,8 +875,8 @@ seek_zero:
         }
         for (i = 0; i < dec->index.num_frames; i++)
             dec->index.frames[i].offset += dec->start_offset;
-        if (dec->detected_samples)
-            dec->samples = dec->detected_samples;
+        if (dec->vbr_tag_found)
+            dec->samples = dec->detected_samples; /* the tag is authoritative even when it leaves 0 playable samples */
         if (dec->samples && dec->cur_sample > dec->samples)
         {
             dec->cur_sample = dec->samples;
@@ -1011,8 +1011,8 @@ size_t mp3dec_ex_read_frame(mp3dec_ex_t *dec, mp3d_sample_t **buf, mp3dec_frame_
             dec->last_error = MP3D_E_PARAM;
         return 0;
     }
-    if (dec->detected_samples && dec->cur_sample >= dec->detected_samples)
-        return 0; /* at end of stream */
+    if (dec->vbr_tag_found && dec->cur_sample >= dec->detected_samples)
+        return 0; /* at end of stream: with a vbr tag the count is the playable length, even when it is 0 */
     if (dec->last_error)
         return 0; /* error eof state, seek can reset it */
     *buf = NULL;

@@ -1364,6 +1364,43 @@ static int self_test(const char *input_file_name)
     }
 
     {
+        /* Regression: a stream whose VBR tag leaves nothing playable must not produce audio. */
+        static const uint8_t fh[4] = { 0xff, 0xfb, 0x90, 0x00 }; /* MPEG-1 L3, 128 kbps, 44.1 kHz, stereo */
+        int fsz = hdr_frame_bytes(fh, 0);
+        size_t total = 2 * (size_t)fsz;
+        uint8_t *stream = (uint8_t *)malloc(total);
+        mp3dec_ex_t ex;
+        mp3d_sample_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+        size_t r;
+        int k;
+        ASSERT(NULL != stream);
+        memset(stream, 0, total);
+        memcpy(stream, fh, 4);
+        memcpy(stream + fsz, fh, 4);
+        memcpy(stream + 36, "Xing", 4);
+        stream[36 + 7] = 1; /* only the frame count is present */
+        memcpy(stream + 36 + 12, "LAME4.0", 7);
+        stream[36 + 12 + 21] = 0x24; /* delay = 576 + 529, padding = 1000 - 529 */
+        stream[36 + 12 + 22] = 0x03;
+        stream[36 + 12 + 23] = 0xe8;
+        for (k = 0; k < 2; k++)
+        {   /* 0: 1 frame, padding longer than what the delay leaves; 1: tag with 0 frames */
+            stream[36 + 11] = k ? 0 : 1;
+            ASSERT(0 == mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE));
+            ASSERT(1 == ex.vbr_tag_found && 0 == ex.samples);
+            r = mp3dec_ex_read(&ex, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME);
+            ASSERT(0 == r); /* reported empty, so nothing may be read */
+            mp3dec_ex_close(&ex);
+            ASSERT(0 == mp3dec_ex_open_buf(&ex, stream, total, MP3D_SEEK_TO_SAMPLE));
+            mp3dec_ex_seek(&ex, 1); /* forces a full scan; must not resurrect the raw frame count */
+            ASSERT(0 == ex.samples);
+            ASSERT(0 == mp3dec_ex_read(&ex, pcm, MINIMP3_MAX_SAMPLES_PER_FRAME));
+            mp3dec_ex_close(&ex);
+        }
+        free(stream);
+    }
+
+    {
         /* Regression: a failing io callback in the first mp3dec_ex_seek() must not leave
            buffer_consumed != buffer_samples. mp3dec_ex_read_frame() only decodes a fresh frame
            while the counters are equal, so (size_t)(buffer_samples - buffer_consumed) becomes a
