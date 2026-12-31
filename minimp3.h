@@ -66,7 +66,7 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 #define HDR_TEST_PADDING(h)         ((h[2]) & 0x2)
 #define HDR_TEST_MPEG1(h)           ((h[1]) & 0x8)
 #define HDR_TEST_NOT_MPEG25(h)      ((h[1]) & 0x10)
-#define HDR_TEST_I_STEREO(h)        ((h[3]) & 0x10)
+#define HDR_TEST_I_STEREO(h)        (((h[3]) & 0xD0) == 0x50)
 #define HDR_TEST_MS_STEREO(h)       ((h[3]) & 0x20)
 #define HDR_GET_STEREO_MODE(h)      (((h[3]) >> 6) & 3)
 #define HDR_GET_STEREO_MODE_EXT(h)  (((h[3]) >> 4) & 3)
